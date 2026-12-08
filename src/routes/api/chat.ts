@@ -1,11 +1,8 @@
-import { hordeFetch } from "@/lib/horde.server";
 import { createFileRoute } from "@tanstack/react-router";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import {
   convertToModelMessages,
   createUIMessageStream,
   createUIMessageStreamResponse,
-  streamText,
   type UIMessage,
 } from "ai";
 
@@ -48,8 +45,6 @@ type ChatBody = {
   continueText?: string | null;
 };
 
-// Auto-regulagem: lembra o último provedor que funcionou (por instância).
-const lastGood = new Map<string, number>();
 // Chaves que tomaram 429 descansam 60s; rodízio circular entre mensagens.
 const cooldown = new Map<string, number>();
 let rr = 0;
@@ -115,20 +110,13 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const allGemini = [...new Set(parseApiKeyList(body.geminiKeys))];
-        const now0 = Date.now();
         const offset = allGemini.length ? rr++ % allGemini.length : 0;
         const rotated = [...allGemini.slice(offset), ...allGemini.slice(0, offset)];
-        void now0;
         const geminiKeys = rotated;
         const keyNo = (k: string) => allGemini.indexOf(k) + 1;
-        const openaiKeys = parseApiKeyList(body.openaiKeys);
-        const kimiKeys = parseApiKeyList(body.kimiKeys);
-        const extraOr = parseApiKeyList(body.openrouterKeys).filter((k) => k.startsWith("sk-or-"));
-        openaiKeys.push(...extraOr.filter((k) => !openaiKeys.includes(k)));
-        const hordeKey = (body.hordeKey || "").trim();
-        if (geminiKeys.length + openaiKeys.length + kimiKeys.length === 0 && !hordeKey) {
+        if (geminiKeys.length === 0) {
           return new Response(
-            "Adicione uma chave do Gemini em Ajustes (ou use o modelo local).",
+            "Adicione uma chave grátis do Google Gemini em Ajustes (aistudio.google.com/apikey).",
             { status: 400 },
           );
         }
@@ -256,61 +244,9 @@ export const Route = createFileRoute("/api/chat")({
           return { textStream: gen(), finishReason };
         };
         const attempts: Attempt[] = [];
-        const add = (
-          label: string,
-          providerName: string,
-          modelId: string,
-          baseURL: string,
-          key: string,
-          temp: number | undefined,
-        ) =>
-          attempts.push({
-            label,
-            provider: providerName,
-            modelId,
-            key,
-            run: (onErr, signal) => {
-              const provider = createOpenAICompatible({
-                name: label.split("#")[0],
-                baseURL,
-                headers: { Authorization: `Bearer ${key}` },
-                // O endpoint do Google rejeita (400) alguns campos extras do SDK.
-                fetch: async (input, init) => {
-                  if (baseURL.includes("googleapis") && init && typeof init.body === "string") {
-                    try {
-                      const b = JSON.parse(init.body);
-                      delete b.stream_options;
-                      delete b.parallel_tool_calls;
-                      delete b.user;
-                      init = { ...init, body: JSON.stringify(b) };
-                    } catch {
-                      /* corpo não-JSON: envia como está */
-                    }
-                  }
-                  if (baseURL.includes("aihorde.net")) return hordeFetch(input, init);
-                  return fetch(input, init);
-                },
-              });
-              return streamText({
-                model: provider(modelId),
-                maxRetries: 0,
-                maxOutputTokens: 8192,
-                temperature: temp,
-                system,
-                messages: modelMessages,
-                abortSignal: signal,
-                onError: ({ error }) => {
-                  console.error(`[chat] ${label} error`, error);
-                  onErr(error);
-                },
-              });
-            },
-          });
 
         const geminiModelId = resolveGeminiModelId(body.geminiModel);
         const [firstGemini, ...otherGemini] = [geminiModelId, ...geminiFallbackModels(geminiModelId)];
-        const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
-        void GEMINI_URL;
         const addGemini = (modelId: string) =>
           geminiKeys.forEach((key) =>
             attempts.push({
@@ -321,38 +257,9 @@ export const Route = createFileRoute("/api/chat")({
               run: (_onErr, signal) => runNativeGemini(modelId, key, signal),
             }),
           );
-        // Preserve Gemini as primary; configured providers and the community reserve follow.
+        // Toda a cadeia é Gemini: chave × modelo de reserva, nada de provedores externos.
         addGemini(firstGemini);
-        const kimiModel = (body.kimiModel || "kimi-k2-0905-preview").trim();
-        kimiKeys.forEach((key, i) =>
-          add(`kimi#${i + 1}:${kimiModel}`, `Kimi (chave ${i + 1}/${kimiKeys.length})`, kimiModel, "https://api.moonshot.ai/v1", key, Math.min(temperature, 1)),
-        );
-        const openaiModel = (body.openaiModel || "gpt-4o-mini").trim();
-        const openaiTemp = /^(gpt-5|o\d)/.test(openaiModel) ? undefined : temperature;
-        // Chaves "sk-or-v1-" são do OpenRouter: vão para o OpenRouter, não para a OpenAI.
-        const orKeys = openaiKeys.filter((k) => k.startsWith("sk-or-"));
-        const realOpenai = openaiKeys.filter((k) => !k.startsWith("sk-or-"));
-        realOpenai.forEach((key, i) =>
-          add(`openai#${i + 1}:${openaiModel}`, `OpenAI (chave ${i + 1}/${realOpenai.length})`, openaiModel, "https://api.openai.com/v1", key, openaiTemp),
-        );
-        const orCustom = (body.openrouterModel || "").trim();
-        const orModels = [
-          ...(orCustom && orCustom !== "openrouter/free" ? [orCustom] : []),
-          "openrouter/free",
-          "meta-llama/llama-3.3-70b-instruct:free",
-        ];
-        orModels.forEach((m) =>
-          orKeys.forEach((key, i) =>
-            add(`openrouter#${i + 1}:${m}`, `OpenRouter (chave ${i + 1}/${orKeys.length})`, m, "https://openrouter.ai/api/v1", key, Math.min(temperature, 1)),
-          ),
-        );
-        // Rede comunitária (AI Horde) — gratuita, mais lenta; usada como reserva.
-        if (hordeKey) {
-          add("horde#1:koboldcpp", "Rede comunitária (AI Horde)", "koboldcpp", "https://oai.aihorde.net/v1", hordeKey, Math.min(temperature, 1));
-        }
         otherGemini.forEach(addGemini);
-        // Modo rápido: modelos leves primeiro. Auto-regulagem: o último que funcionou vai na frente.
-        const isLight = (m: string) => /lite|flash|lightning|mini/i.test(m);
 
         const firstTokenTimeout = 25000;
         // Fallback: se todas as tentativas falharem (402/429/etc), entregamos uma
@@ -387,7 +294,7 @@ export const Route = createFileRoute("/api/chat")({
               error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
 
             let lastError: unknown = null;
-            // Google recusou/filtrou: pula o resto do Gemini e segue para OpenRouter/Horde.
+            // Google recusou/filtrou: pula o resto do Gemini e segue para o próximo modelo.
             let skipGemini = false;
             for (const [index, attempt] of attempts.entries()) {
               if (badKeys.has(attempt.key) || emptyModels.has(attempt.modelId)) continue;
@@ -452,7 +359,6 @@ export const Route = createFileRoute("/api/chat")({
               if (ac.signal.aborted && chars === 0) {
                 streamError = new Error(`Lento demais (sem resposta em ${firstTokenTimeout / 1000}s) — pulando automaticamente.`);
               }
-              if (!streamError && chars > 0) lastGood.set(attempt.label, Date.now());
               let stopAll = false;
               if (streamError) {
                 lastError = streamError;
