@@ -132,7 +132,7 @@ export function useSpeech(keys: string, options: VoiceOptions) {
           keyPositions,
           ...(hasContext ? { context: contextText.slice(0, 4000) } : {}),
         }),
-        signal: AbortSignal.any([ticket.signal, AbortSignal.timeout(28_000)]),
+        signal: AbortSignal.any([ticket.signal, AbortSignal.timeout(20_000)]),
       });
       if (!ticket.current()) {
         await response.body?.cancel();

@@ -1,11 +1,20 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle, Pause, Play, Square, Volume2 } from "lucide-react";
+import { LoaderCircle, Pause, Play, Square, Star, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { GOOGLE_VOICES, isBrazilianVoice, type VoiceOptions } from "@/lib/voice-options";
+import {
+  GOOGLE_VOICES,
+  isBrazilianVoice,
+  voiceGender,
+  VOICE_TRAITS,
+  type VoiceOptions,
+} from "@/lib/voice-options";
 import type { SpeechState } from "@/hooks/use-speech";
+
+type Gender = "feminina" | "masculina" | "favoritas";
 
 export function VoiceControls({ options, update, preview, state, stop }: {
   options: VoiceOptions; update: (patch: Partial<VoiceOptions>) => void;
@@ -19,6 +28,27 @@ export function VoiceControls({ options, update, preview, state, stop }: {
     return () => synth?.removeEventListener("voiceschanged", load);
   }, []);
   const active = state.id === "voice-preview";
+  const isGoogle = options.mode === "google";
+  const current = isGoogle ? options.voice : options.deviceVoice;
+  const [gender, setGender] = useState<Gender>(
+    isGoogle && options.favorites.includes(options.voice) ? "favoritas" : voiceGender(options.voice),
+  );
+  const favoriteGoogle = GOOGLE_VOICES.filter((v) => options.favorites.includes(v));
+
+  function toggleFavorite(voice: string) {
+    const next = options.favorites.includes(voice)
+      ? options.favorites.filter((f) => f !== voice)
+      : [...options.favorites, voice];
+    update({ favorites: next });
+  }
+
+  const listed = isGoogle
+    ? gender === "favoritas"
+      ? favoriteGoogle
+      : GOOGLE_VOICES.filter((v) => voiceGender(v) === gender)
+    : [];
+
+  const timbre = VOICE_TRAITS[current]?.timbre;
   return (
     <div className="space-y-5">
       <div className="space-y-2">
@@ -41,18 +71,78 @@ export function VoiceControls({ options, update, preview, state, stop }: {
           </SelectContent>
         </Select>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="voice-name">Voz · português brasileiro</Label>
-        <Select value={options.mode === "google" ? options.voice : options.deviceVoice} onValueChange={(voice) => update(options.mode === "google" ? { voice } : { deviceVoice: voice })}>
-          <SelectTrigger id="voice-name"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {options.mode === "google" ? GOOGLE_VOICES.map((voice) => <SelectItem key={voice} value={voice}>{voice}</SelectItem>) : <>
+      {isGoogle ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label>Voz · português brasileiro</Label>
+            {timbre && <span className="text-xs text-muted-foreground">{timbre}</span>}
+          </div>
+          <Tabs value={gender} onValueChange={(value) => setGender(value as Gender)}>
+            <TabsList className="w-full">
+              <TabsTrigger value="favoritas" className="flex-1 gap-1">
+                <Star className="size-3.5" aria-hidden />
+                Favoritas{favoriteGoogle.length ? ` (${favoriteGoogle.length})` : ""}
+              </TabsTrigger>
+              <TabsTrigger value="feminina" className="flex-1">Femininas</TabsTrigger>
+              <TabsTrigger value="masculina" className="flex-1">Masculinas</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Select
+            value={listed.includes(current as never) ? current : ""}
+            onValueChange={(voice) => update({ voice })}
+          >
+            <SelectTrigger id="voice-name">
+              <SelectValue placeholder={gender === "favoritas" ? "Nenhuma favorita ainda" : "Escolha uma voz"} />
+            </SelectTrigger>
+            <SelectContent>
+              {listed.map((voice) => (
+                <SelectItem key={voice} value={voice}>
+                  {voice} · {VOICE_TRAITS[voice]?.timbre ?? ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="flex flex-wrap gap-1.5">
+            {listed.map((voice) => (
+              <Button
+                key={voice}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => update({ voice })}
+                className={`rounded-full border px-2.5 py-1 text-xs ${current === voice ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
+              >
+                {voice}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>Toque na estrela para favoritar:</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={options.favorites.includes(current) ? `Remover ${current} das favoritas` : `Favoritar ${current}`}
+              disabled={!isGoogle}
+              onClick={() => toggleFavorite(current)}
+            >
+              <Star className={`size-4 ${options.favorites.includes(current) ? "fill-amber-400 text-amber-400" : ""}`} aria-hidden />
+              {options.favorites.includes(current) ? "Favoritada" : "Favoritar"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <Label htmlFor="voice-name">Voz · português brasileiro</Label>
+          <Select value={options.deviceVoice} onValueChange={(voice) => update({ deviceVoice: voice })}>
+            <SelectTrigger id="voice-name"><SelectValue /></SelectTrigger>
+            <SelectContent>
               <SelectItem value="default">{voices.length ? "Padrão pt-BR" : "Sem voz pt-BR instalada"}</SelectItem>
               {voices.map((voice) => <SelectItem key={voice.voiceURI} value={voice.voiceURI}>{voice.name}</SelectItem>)}
-            </>}
-          </SelectContent>
-        </Select>
-      </div>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <div className="space-y-3">
         <div className="flex justify-between"><Label>Velocidade</Label><span className="text-sm text-muted-foreground">{options.rate.toFixed(1)}×</span></div>
         <Slider aria-label="Velocidade da voz" min={0.5} max={2} step={0.1} value={[options.rate]} onValueChange={([rate]) => { if (rate !== undefined) update({ rate }); }} />

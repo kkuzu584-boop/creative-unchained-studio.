@@ -86,7 +86,7 @@ describe("TTS transport recovery", () => {
     try {
       const response = await handleTtsRequest(request(), provider);
       expect(response.status).toBe(200);
-      expect(timeout).toHaveBeenCalledExactlyOnceWith(25_000);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
       expect(signals).toHaveLength(2);
       expect(signals[0]).toBeInstanceOf(AbortSignal);
       expect(signals[0]).toBe(signals[1]);

@@ -189,6 +189,8 @@
   --theme-on-primary: oklch(0.14 0.02 300);
   --theme-secondary: oklch(0.26 0.02 285);
   --theme-border: oklch(0.29 0.018 285);
+  --theme-wallpaper: none;
+  --wallpaper-veil: color-mix(in oklab, var(--theme-bg) 72%, transparent);
   --background: var(--theme-bg);
   --foreground: var(--theme-ink);
   --card: var(--theme-card);
@@ -361,6 +363,29 @@
   background: var(--background);
   color: var(--foreground);
   border-color: var(--border);
+}
+
+/* Papel de parede do tema: imagem fixa atrás de um véu do próprio tema,
+   para o texto continuar legível por cima da cena. */
+html[data-appearance] body {
+  background-image: var(--theme-wallpaper), linear-gradient(var(--wallpaper-veil), var(--wallpaper-veil));
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+html[data-appearance][data-mode="light"] {
+  --wallpaper-veil: color-mix(in oklab, #faf7f2 78%, transparent);
+}
+
+html[data-appearance][data-mode="dark"] {
+  --wallpaper-veil: color-mix(in oklab, #0c0c11 74%, transparent);
+}
+
+html[data-appearance][data-midnight="true"] body,
+html[data-appearance][data-comfort="true"] body {
+  background-image: none;
 }
 
 .swatch-user {
@@ -1528,10 +1553,30 @@ html[data-appearance][data-bubbles="minimal"] .chat-bubble {
   --comfort-mix: 0%;
 }
 
+/* Conforto ocular: sépia quente e suave em fundo, cartões e texto, sem filtro
+   de tela (que lava as cores e mata o contraste). A intensidade controla só a
+   mistura, então o texto nunca perde legibilidade. */
 html[data-appearance][data-comfort="true"] {
-  --comfort-mix: calc(var(--comfort-opacity, 0.4) * 14%);
-  --background: color-mix(in oklab, var(--theme-bg, var(--background)) calc(100% - var(--comfort-mix)), #141118);
-  --card: color-mix(in oklab, var(--theme-card, var(--card)) calc(100% - var(--comfort-mix)), #1b1620);
+  --comfort-mix: calc(var(--comfort-opacity, 0.4) * 30%);
+  --background: color-mix(in oklab, var(--theme-bg, var(--background)) calc(100% - var(--comfort-mix)), #f4e9d8);
+  --card: color-mix(in oklab, var(--theme-card, var(--card)) calc(100% - var(--comfort-mix)), #efe3d0);
+  --popover: color-mix(in oklab, var(--theme-card, var(--card)) calc(100% - var(--comfort-mix)), #efe3d0);
+  --secondary: color-mix(in oklab, var(--theme-secondary, var(--secondary)) calc(100% - var(--comfort-mix)), #e9dcc6);
+  --muted: color-mix(in oklab, var(--theme-muted, var(--muted)) calc(100% - var(--comfort-mix)), #e9dcc6);
+  --foreground: color-mix(in oklab, var(--foreground) 82%, #4a3b28);
+  --muted-foreground: color-mix(in oklab, var(--muted-foreground) 86%, #6b5a42);
+  --border: color-mix(in oklab, var(--border) 70%, #d8c9ae);
+}
+
+html[data-appearance][data-comfort="true"][data-mode="dark"] {
+  --background: color-mix(in oklab, var(--theme-bg, var(--background)) calc(100% - var(--comfort-mix)), #221a12);
+  --card: color-mix(in oklab, var(--theme-card, var(--card)) calc(100% - var(--comfort-mix)), #2a2015);
+  --popover: color-mix(in oklab, var(--theme-card, var(--card)) calc(100% - var(--comfort-mix)), #2a2015);
+  --secondary: color-mix(in oklab, var(--theme-secondary, var(--secondary)) calc(100% - var(--comfort-mix)), #33281a);
+  --muted: color-mix(in oklab, var(--theme-muted, var(--muted)) calc(100% - var(--comfort-mix)), #33281a);
+  --foreground: color-mix(in oklab, var(--foreground) 82%, #e8dcc2);
+  --muted-foreground: color-mix(in oklab, var(--muted-foreground) 86%, #c9b899);
+  --border: color-mix(in oklab, var(--border) 70%, #4a3c28);
 }
 
 /* Madrugada ultra-escura: preto real, texto cinza suave, sem reflexos fortes. */

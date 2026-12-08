@@ -27,7 +27,7 @@ function pcmToWav(pcm: Uint8Array, sampleRate = 24000) {
 
 // The preview/publish proxies cut silent requests at ~30 s, so the whole voice attempt must
 // finish (or give up) well before that, and failures use non-5xx statuses the chat can recover from.
-export const TTS_DEADLINE_MS = 25_000;
+export const TTS_DEADLINE_MS = 15_000;
 const TIMEOUT_MESSAGE = "O serviço de voz demorou demais. Tente ouvir novamente.";
 
 // Keep provider transport and response decoding inside the same recovery boundary.
