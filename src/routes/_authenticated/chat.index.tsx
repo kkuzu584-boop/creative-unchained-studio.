@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MessageSquareHeart, Plus, Trash2, RotateCcw } from "lucide-react";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -10,6 +10,18 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDelete } from "@/components/ConfirmDelete";
 import { loadChats, moveChatToTrash, restoreChat, permanentlyDeleteChat } from "@/lib/chat-trash";
+import { useOffline } from "@/hooks/use-offline";
+import { loadChatsFromCache, saveChatsToCache, type CachedChat } from "@/lib/offline-cache";
+
+/** Enquanto carrega (ou sem internet), usa a cópia salva no aparelho. */
+function useOfflineChatList(offline: boolean, online: CachedChat[] | undefined) {
+  const [fallback, setFallback] = useState<CachedChat[] | null>(null);
+  useEffect(() => {
+    if (online) saveChatsToCache(online);
+    setFallback(loadChatsFromCache());
+  }, [online]);
+  return offline && !online ? fallback : online;
+}
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   head: () => ({
@@ -35,6 +47,8 @@ function ChatList() {
     queryKey: ["chats", trashed],
     queryFn: () => loadChats(trashed),
   });
+  const offline = useOffline();
+  const cachedChats = useOfflineChatList(offline, data);
 
   async function newBlankChat() {
     const { data: auth } = await supabase.auth.getUser();
@@ -99,23 +113,23 @@ function ChatList() {
           </TabsList>
         </Tabs>
 
-        {isError ? (
+        {isError && !offline ? (
           <div className="mt-10 space-y-3">
             <p className="text-muted-foreground">Não foi possível carregar suas conversas.</p>
             <Button variant="secondary" onClick={() => void refetch()}>Tentar novamente</Button>
           </div>
-        ) : isLoading ? (
+        ) : isLoading && !offline ? (
           <p className="mt-10 text-sm text-muted-foreground">Carregando…</p>
-        ) : (data?.length ?? 0) === 0 ? (
+        ) : (cachedChats?.length ?? 0) === 0 ? (
           <div className="mt-10 rounded-2xl border border-dashed border-border p-12 text-center">
-            <p className="text-muted-foreground">{trashed ? "Sua lixeira está vazia." : "Nenhuma conversa ainda."}</p>
+            <p className="text-muted-foreground">{offline ? "Nenhuma cópia salva no aparelho ainda. Conecte-se uma vez para guardar suas conversas." : trashed ? "Sua lixeira está vazia." : "Nenhuma conversa ainda."}</p>
             {!trashed && <Button asChild className="mt-5">
               <Link to="/characters">Escolher um personagem</Link>
             </Button>}
           </div>
         ) : (
           <ul className="mt-8 divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70">
-            {(data ?? []).map((chat) => (
+            {(cachedChats ?? []).map((chat) => (
               <li key={chat.id} className="flex items-center gap-2 bg-card/40 px-3 py-4 sm:gap-3 sm:px-5">
                 <Link
                   to="/chat/$chatId"
@@ -127,6 +141,7 @@ function ChatList() {
                     {new Date(chat.updated_at).toLocaleString("pt-BR")}
                   </p>
                 </Link>
+                {!offline && (<>
                 {trashed && <Button size="icon" variant="ghost" aria-label="Restaurar conversa" title="Restaurar conversa"
                   disabled={busyId !== null} onClick={() => void changeChat(chat.id, "restore")}>
                   <RotateCcw className="size-4" />
@@ -147,6 +162,7 @@ function ChatList() {
                 >
                   <Trash2 className="size-4" />
                 </Button>}
+                </>) }
               </li>
             ))}
           </ul>

@@ -15,6 +15,7 @@ import {
   Pencil,
   RotateCcw,
   Send,
+  Clock,
   Square,
   Trash2,
   Volume2,
@@ -44,6 +45,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { TrashedChat } from "@/components/TrashedChat";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { useOffline } from "@/hooks/use-offline";
+import {
+  cachedChat,
+  enqueueOfflineMessage,
+  loadChatMessagesFromCache,
+  queuedMessages,
+  removeQueuedMessage,
+  saveChatMessagesToCache,
+} from "@/lib/offline-cache";
 import { AppearanceDialog, ComfortModeButton, MidnightModeButton } from "@/components/AppearanceControls";
 import { loadChatMessages } from "@/lib/chat-trash";
 
@@ -69,6 +80,67 @@ type Snapshot = {
   avatar_url?: string | null;
   accent?: string | null;
 };
+
+export type CachedChatData = {
+  chat: { id: string; title: string; deleted_at: string | null };
+  messages: { id: string; role: string; content: string }[];
+};
+
+/** Leitura da cópia salva no aparelho, para os momentos sem internet. */
+function OfflineChatRoom({ chatId }: { chatId: string }) {
+  const cached = cachedChat(chatId);
+  const messages = loadChatMessagesFromCache(chatId);
+  return (
+    <div className="chat-shell flex min-w-0 flex-col overflow-hidden bg-background">
+      <OfflineBanner queued={queuedMessages(chatId).length} />
+      <header className="z-20 flex shrink-0 items-center gap-2 border-b border-border/60 bg-background/95 px-2 py-2 backdrop-blur-xl sm:px-4 sm:py-3">
+        <Button asChild size="icon" variant="ghost" aria-label="Voltar">
+          <Link to="/chat">
+            <ArrowLeft className="size-4" />
+          </Link>
+        </Button>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-serif text-lg leading-tight">{cached?.title ?? "Conversa"}</p>
+          <p className="text-xs text-muted-foreground">Cópia salva no aparelho — leitura offline.</p>
+        </div>
+      </header>
+      <div aria-label="Mensagens da conversa" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto w-full max-w-3xl px-4 py-8">
+          {messages.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Esta conversa ainda não tem cópia salva no aparelho. Quando a internet voltar, abra ela
+              uma vez para guardar.
+            </p>
+          ) : (
+            <div className="space-y-6">
+              {messages.map((m) => (
+                <div key={m.id} className={`flex flex-col gap-1 ${m.role === "user" ? "items-end" : "items-start"}`}>
+                  <div
+                    className={
+                      m.role === "user"
+                        ? "chat-bubble chat-bubble-user max-w-[85%] rounded-2xl rounded-br-sm bg-primary/15 px-4 py-3 text-foreground"
+                        : "chat-bubble chat-bubble-assistant prose-story max-w-[92%] rounded-2xl rounded-bl-sm bg-card/60 px-5 py-4"
+                    }
+                  >
+                    <ReactMarkdown>{m.content}</ReactMarkdown>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <form
+        onSubmit={(e) => e.preventDefault()}
+        className="chat-composer shrink-0 border-t border-border/60 bg-background/85 px-3 py-3 backdrop-blur-xl"
+      >
+        <p className="mx-auto w-full max-w-3xl text-xs text-muted-foreground">
+          Sem internet agora. Suas falas escritas aqui serão enviadas quando a conexão voltar.
+        </p>
+      </form>
+    </div>
+  );
+}
 
 type AttemptEvent = {
   phase: "start" | "first-token" | "done" | "error";
@@ -174,6 +246,7 @@ function ChatSurface({
   } | null;
 }) {
   const navigate = useNavigate();
+  const offline = useOffline();
   const [input, setInput] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -288,6 +361,8 @@ function ChatSurface({
   });
 
   const [localBusy, setLocalBusy] = useState(false);
+  const [pendingQueue, setPendingQueue] = useState<ReturnType<typeof queuedMessages>>([]);
+  const [queued, setQueued] = useState(false);
   const localMode = Boolean(
     profile?.local_enabled && profile?.local_base_url && profile?.local_model,
   );
@@ -526,7 +601,7 @@ function ChatSurface({
   }
 
   const { options: voiceOptions, update: updateVoiceOptions } = useVoiceOptions();
-  const speech = useSpeech(profile?.gemini_api_keys ?? "", voiceOptions);
+  const speech = useSpeech(offline ? "" : profile?.gemini_api_keys ?? "", voiceOptions);
   const speakingId = speech.state.id;
   const speechPhase = speech.state.phase;
 
@@ -652,6 +727,13 @@ function ChatSurface({
     e?.preventDefault();
     const text = input.trim();
     if (!text || isLoading) return;
+    if (offline) {
+      enqueueOfflineMessage(chatId, text);
+      setPendingQueue(queuedMessages(chatId));
+      setInput("");
+      toast.message("Sem internet agora. Sua fala ficou guardada e será enviada quando a conexão voltar.");
+      return;
+    }
     setInput("");
     setAttempts([]);
     if (localMode) {
@@ -660,6 +742,38 @@ function ChatSurface({
     }
     await sendCloud(text);
   }
+
+  // Fila offline: envia uma fala por vez quando a internet volta.
+  useEffect(() => {
+    setPendingQueue(queuedMessages(chatId));
+  }, [chatId, offline]);
+  useEffect(() => {
+    if (offline || isLoading || localBusy || workingId || queued) return;
+    const next = queuedMessages(chatId)[0];
+    if (!next) return;
+    setQueued(true);
+    void (async () => {
+      try {
+        await sendCloud(next.text);
+        removeQueuedMessage(next.id);
+        toast.success("Mensagem escrita offline foi enviada agora.");
+      } catch {
+        toast.error("A internet voltou, mas a mensagem guardada não conseguiu ser enviada. Tente de novo.");
+      } finally {
+        setQueued(false);
+        setPendingQueue(queuedMessages(chatId));
+      }
+    })();
+  }, [offline, isLoading, localBusy, workingId, queued, chatId, messages]);
+
+  // Guarda cópia da conversa no aparelho (para ler offline depois).
+  useEffect(() => {
+    if (offline || isLoading) return;
+    const rows = messages
+      .filter((m) => !isFallback(m) && textOf(m))
+      .map((m) => ({ id: m.id, role: m.role, content: textOf(m) }));
+    if (rows.length > 0) saveChatMessagesToCache(chatId, rows);
+  }, [messages, offline, isLoading, chatId]);
 
   const fallbackMessage =
     messages.length > 0 && isFallback(messages[messages.length - 1])
@@ -891,6 +1005,7 @@ function ChatSurface({
         </div>
       </header>
 
+      <OfflineBanner queued={pendingQueue.length} />
       <div className="shrink-0 border-b border-border/60 px-4 py-1">
         <div className="mx-auto flex max-w-3xl justify-end gap-1">
           <ComfortModeButton />
@@ -1203,16 +1318,20 @@ function ChatSurface({
                 void submit();
               }
             }}
-            placeholder="Escreva sua ação ou fala…"
+            placeholder={
+              offline
+                ? "Sem internet — sua fala ficará guardada para enviar depois…"
+                : "Escreva sua ação ou fala…"
+            }
             className="max-h-48 min-h-11 resize-none"
           />
           <Button
             type="submit"
             size="icon"
             disabled={isLoading || !input.trim()}
-            aria-label="Enviar"
+            aria-label={offline ? "Guardar para enviar depois" : "Enviar"}
           >
-            <Send className="size-4" />
+            {offline ? <Clock className="size-4" /> : <Send className="size-4" />}
           </Button>
         </div>
       </form>

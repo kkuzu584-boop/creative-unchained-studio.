@@ -1,4 +1,5 @@
-import type { AppearanceMode, ThemeId } from "@/lib/appearance";
+type AppearanceMode = Appearance["mode"];
+import type { Appearance, ThemeId } from "@/lib/appearance";
 
 export type WallpaperTime = "day" | "sunset" | "night";
 

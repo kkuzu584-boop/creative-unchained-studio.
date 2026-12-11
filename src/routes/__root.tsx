@@ -15,6 +15,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { BackendStatusBanner } from "@/components/BackendStatusBanner";
 import { supabase } from "@/integrations/supabase/client";
 import { AppearanceSync } from "@/hooks/use-appearance";
+import { registerOfflineShell } from "../lib/offline-shell";
 
 function NotFoundComponent() {
   return (
@@ -143,6 +144,10 @@ function AuthSync({ queryClient }: { queryClient: QueryClient }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    registerOfflineShell();
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
